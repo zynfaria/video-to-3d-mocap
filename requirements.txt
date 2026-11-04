@@ -1,0 +1,14 @@
+numpy>=1.26.0
+scipy>=1.11.0
+opencv-python>=4.9.0
+torch>=2.2.0
+torchvision>=0.17.0
+ultralytics>=8.3.0
+mediapipe>=0.10.14
+fastapi>=0.110.0
+uvicorn>=0.29.0
+python-multipart>=0.0.9
+huggingface_hub>=0.23.0
+timm>=0.9.16
+einops>=0.7.0
+roma>=1.4.0

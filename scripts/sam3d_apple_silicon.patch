@@ -1,0 +1,120 @@
+diff --git a/sam_3d_body/build_models.py b/sam_3d_body/build_models.py
+index faebd6c..3fb8538 100644
+--- a/sam_3d_body/build_models.py
++++ b/sam_3d_body/build_models.py
+@@ -36,6 +36,11 @@ def load_sam_3d_body(checkpoint_path: str = "", device: str = "cuda", mhr_path:
+     load_state_dict(model, state_dict, strict=False)
+ 
+     model = model.to(device)
++    if str(device).startswith("mps"):
++        if hasattr(model, "head_pose") and hasattr(model.head_pose, "mhr"):
++            model.head_pose.mhr.to("cpu")
++        if hasattr(model, "head_pose_hand") and hasattr(model.head_pose_hand, "mhr"):
++            model.head_pose_hand.mhr.to("cpu")
+     model.eval()
+     return model, model_cfg
+ 
+diff --git a/sam_3d_body/models/heads/mhr_head.py b/sam_3d_body/models/heads/mhr_head.py
+index 013fca9..3020f95 100644
+--- a/sam_3d_body/models/heads/mhr_head.py
++++ b/sam_3d_body/models/heads/mhr_head.py
+@@ -224,9 +224,20 @@ class MHRHead(nn.Module):
+             # Zero out non-hand parameters
+             model_params[:, self.nonhand_param_idxs] = 0
+ 
+-        curr_skinned_verts, curr_skel_state = self.mhr(
+-            shape_params, model_params, expr_params
+-        )
++        # MHR TorchScript module must run on CPU when the main device is MPS
++        mhr_dev = next(self.mhr.parameters()).device
++        in_dev = shape_params.device
++        if mhr_dev != in_dev:
++            shape_in = shape_params.to(mhr_dev)
++            model_in = model_params.to(mhr_dev)
++            expr_in = expr_params.to(mhr_dev) if expr_params is not None else None
++            curr_skinned_verts, curr_skel_state = self.mhr(shape_in, model_in, expr_in)
++            curr_skinned_verts = curr_skinned_verts.to(in_dev)
++            curr_skel_state = curr_skel_state.to(in_dev)
++        else:
++            curr_skinned_verts, curr_skel_state = self.mhr(
++                shape_params, model_params, expr_params
++            )
+         curr_joint_coords, curr_joint_quats, _ = torch.split(
+             curr_skel_state, [3, 4, 1], dim=2
+         )
+diff --git a/sam_3d_body/models/meta_arch/sam3d_body.py b/sam_3d_body/models/meta_arch/sam3d_body.py
+index 165106f..28e0a44 100644
+--- a/sam_3d_body/models/meta_arch/sam3d_body.py
++++ b/sam_3d_body/models/meta_arch/sam3d_body.py
+@@ -1026,12 +1026,12 @@ class SAM3DBody(BaseModel):
+ 
+     def get_ray_condition(self, batch):
+         B, N, _, H, W = batch["img"].shape
++        dev = batch["img"].device
+         meshgrid_xy = (
+             torch.stack(
+-                torch.meshgrid(torch.arange(H), torch.arange(W), indexing="xy"), dim=2
++                torch.meshgrid(torch.arange(H, device=dev), torch.arange(W, device=dev), indexing="xy"), dim=2
+             )[None, None, :, :, :]
+             .repeat(B, N, 1, 1, 1)
+-            .cuda()
+         )  # B x N x H x W x 2
+         meshgrid_xy = (
+             meshgrid_xy / batch["affine_trans"][:, :, None, None, [0, 1], [0, 1]]
+@@ -1243,7 +1243,7 @@ class SAM3DBody(BaseModel):
+         batch_lhand = prepare_batch(
+             flipped_img, transform_hand, left_xyxy, cam_int=cam_int.clone()
+         )
+-        batch_lhand = recursive_to(batch_lhand, "cuda")
++        batch_lhand = recursive_to(batch_lhand, batch["img"].device)
+         lhand_output = self.forward_step(batch_lhand, decoder_type="hand")
+ 
+         # Unflip output
+@@ -1279,17 +1279,17 @@ class SAM3DBody(BaseModel):
+         batch_rhand = prepare_batch(
+             img, transform_hand, right_xyxy, cam_int=cam_int.clone()
+         )
+-        batch_rhand = recursive_to(batch_rhand, "cuda")
++        batch_rhand = recursive_to(batch_rhand, batch["img"].device)
+         rhand_output = self.forward_step(batch_rhand, decoder_type="hand")
+ 
+         # Step 3. replace hand pose estimation from the body decoder.
+         ## CRITERIA 1: LOCAL WRIST POSE DIFFERENCE
+         joint_rotations = pose_output["mhr"]["joint_global_rots"]
+         ### Get lowarm
+-        lowarm_joint_idxs = torch.LongTensor([76, 40]).cuda()  # left, right
++        lowarm_joint_idxs = torch.LongTensor([76, 40]).to(joint_rotations.device)  # left, right
+         lowarm_joint_rotations = joint_rotations[:, lowarm_joint_idxs]  # B x 2 x 3 x 3
+         ### Get zero-wrist pose
+-        wrist_twist_joint_idxs = torch.LongTensor([77, 41]).cuda()  # left, right
++        wrist_twist_joint_idxs = torch.LongTensor([77, 41]).to(joint_rotations.device)  # left, right
+         wrist_zero_rot_pose = (
+             lowarm_joint_rotations
+             @ self.head_pose.joint_rotation[wrist_twist_joint_idxs]
+@@ -1505,11 +1505,11 @@ class SAM3DBody(BaseModel):
+         )[1]
+ 
+         # Get lowarm
+-        lowarm_joint_idxs = torch.LongTensor([76, 40]).cuda()  # left, right
++        lowarm_joint_idxs = torch.LongTensor([76, 40]).to(joint_rotations.device)  # left, right
+         lowarm_joint_rotations = joint_rotations[:, lowarm_joint_idxs]  # B x 2 x 3 x 3
+ 
+         # Get zero-wrist pose
+-        wrist_twist_joint_idxs = torch.LongTensor([77, 41]).cuda()  # left, right
++        wrist_twist_joint_idxs = torch.LongTensor([77, 41]).to(joint_rotations.device)  # left, right
+         wrist_zero_rot_pose = (
+             lowarm_joint_rotations
+             @ self.head_pose.joint_rotation[wrist_twist_joint_idxs]
+diff --git a/sam_3d_body/sam_3d_body_estimator.py b/sam_3d_body/sam_3d_body_estimator.py
+index e22652e..ac0dbe9 100644
+--- a/sam_3d_body/sam_3d_body_estimator.py
++++ b/sam_3d_body/sam_3d_body_estimator.py
+@@ -157,7 +157,7 @@ class SAM3DBodyEstimator:
+         batch = prepare_batch(img, self.transform, boxes, masks, masks_score)
+ 
+         #################### Run model inference on an image ####################
+-        batch = recursive_to(batch, "cuda")
++        batch = recursive_to(batch, self.device)
+         self.model._initialize_batch(batch)
+ 
+         # Handle camera intrinsics

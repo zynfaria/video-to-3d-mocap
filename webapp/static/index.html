@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>多人视频转3D动作捕捉工作台 · Video-to-Mocap Studio</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three.module.min.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #2b3240;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #4f9cff;
+      --ok: #3fb950;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column;
+    }
+    header {
+      padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    header .badges { display: flex; gap: 8px; font-size: 12px; color: var(--muted); }
+    .badge { padding: 3px 8px; border-radius: 999px; background: #21262d; border: 1px solid var(--border); }
+    .badge.ok { color: var(--ok); border-color: rgba(63,185,80,.4); }
+    main { flex: 1; display: grid; grid-template-columns: 330px 1fr; min-height: 0; }
+    aside {
+      padding: 16px; border-right: 1px solid var(--border); background: var(--panel);
+      overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+    }
+    .card {
+      background: #0d1117; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .card h2 { margin: 0; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+    label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; margin-bottom: 4px; }
+    input[type="file"], select, input[type="number"], input[type="range"] {
+      width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 8px; font-size: 13px;
+    }
+    button.primary {
+      background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 10px 12px;
+      font-weight: 600; font-size: 14px; cursor: pointer;
+    }
+    button.primary:disabled { opacity: .5; cursor: not-allowed; }
+    .progress-wrap { display: none; flex-direction: column; gap: 6px; }
+    .progress-bar { height: 6px; background: #21262d; border-radius: 4px; overflow: hidden; }
+    .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width .2s; }
+    .progress-msg { font-size: 12px; color: var(--muted); }
+    .workspace { display: flex; flex-direction: column; min-height: 0; }
+    .viewports { flex: 1; display: grid; grid-template-columns: 1fr 1.2fr; gap: 1px; background: var(--border); min-height: 0; }
+    .vp { position: relative; background: #090d12; display: flex; align-items: center; justify-content: center; min-height: 0; overflow: hidden; }
+    .vp-title {
+      position: absolute; top: 10px; left: 12px; z-index: 5; font-size: 12px; color: var(--muted);
+      background: rgba(13,17,23,.75); padding: 4px 8px; border-radius: 4px; border: 1px solid var(--border);
+    }
+    video { max-width: 100%; max-height: 100%; object-fit: contain; }
+    #threeRoot { width: 100%; height: 100%; }
+    .transport {
+      padding: 10px 16px; background: var(--panel); border-top: 1px solid var(--border);
+      display: flex; align-items: center; gap: 12px;
+    }
+    .transport button {
+      background: #21262d; color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+      padding: 6px 12px; cursor: pointer; font-size: 13px;
+    }
+    .downloads { display: flex; flex-direction: column; gap: 6px; }
+    .dl-btn {
+      display: flex; justify-content: space-between; align-items: center; text-decoration: none;
+      color: var(--text); background: #161b22; border: 1px solid var(--border); border-radius: 6px;
+      padding: 7px 10px; font-size: 12px;
+    }
+    .dl-btn:hover { border-color: var(--accent); }
+    .dl-btn.zip { background: rgba(79,156,255,.14); border-color: var(--accent); font-weight: 600; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px; border-radius: 99px; background: #161b22; border: 1px solid var(--border); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>多人视频转 3D 动作捕捉工作台 (1–N 人 · 半身自动补全全身 · 3D 白模 · FBX / BVH / Blender)</h1>
+    <div class="badges" id="sysBadges"></div>
+  </header>
+  <main>
+    <aside>
+      <div class="card">
+        <h2>1. 上传视频 & 参数</h2>
+        <div>
+          <label>选择视频 (MP4 / MOV / AVI)</label>
+          <input type="file" id="videoInput" accept="video/*" />
+        </div>
+        <div>
+          <label><span>人数上限 (0 = 自动全部识别)</span><span id="maxPVal">自动</span></label>
+          <input type="range" id="maxPersons" min="0" max="8" step="1" value="0" />
+        </div>
+        <div>
+          <label><span>时序平滑强度</span><span id="smoothVal">1.0</span></label>
+          <input type="range" id="smooth" min="0.3" max="2.5" step="0.1" value="1.0" />
+        </div>
+        <div>
+          <label>3D 姿态引擎</label>
+          <select id="backend">
+            <option value="auto">自动选择 (优先 SAM 3D Body，回退 MediaPipe Heavy)</option>
+            <option value="lite">MediaPipe Heavy (快速 · 含半身自动补全)</option>
+            <option value="pro">Meta SAM 3D Body / MHR (含完整手指)</option>
+          </select>
+        </div>
+        <div>
+          <label>处理帧率上限 (FPS)</label>
+          <select id="targetFps">
+            <option value="30" selected>30 FPS (推荐)</option>
+            <option value="24">24 FPS (电影帧率)</option>
+            <option value="15">15 FPS (快速预览)</option>
+            <option value="0">原始帧率</option>
+          </select>
+        </div>
+        <button class="primary" id="runBtn">开始提取 3D 动作捕捉</button>
+        <div class="progress-wrap" id="progWrap">
+          <div class="progress-bar"><div class="progress-fill" id="progFill"></div></div>
+          <div class="progress-msg" id="progMsg">准备中...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2. 识别角色 (白模图例)</h2>
+        <div class="legend" id="personLegend"><span style="font-size:12px;color:var(--muted)">待运行...</span></div>
+      </div>
+
+      <div class="card">
+        <h2>3. 导出至 Blender / 三维软件</h2>
+        <div class="downloads" id="downloadsList">
+          <span style="font-size:12px;color:var(--muted)">处理完成后在此一键下载 FBX (带白模蒙皮)、BVH、Blender 工程</span>
+        </div>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <div class="viewports">
+        <div class="vp">
+          <div class="vp-title">2D 骨骼重投影验证 (含半身脑补下肢预览)</div>
+          <video id="overlayVideo" playsinline muted loop></video>
+        </div>
+        <div class="vp">
+          <div class="vp-title">3D 人体白模动作捕捉 (左键旋转 · 右键平移 · 滚轮缩放)</div>
+          <div id="threeRoot"></div>
+        </div>
+      </div>
+      <div class="transport">
+        <button id="playBtn">⏸ 暂停</button>
+        <input type="range" id="frameSlider" min="0" max="100" value="0" style="flex:1" />
+        <span id="frameLabel" style="font-size:12px;color:var(--muted);min-width:110px;text-align:right">帧 0 / 0</span>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/viewer.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments & local runtimes
+.venv/
+venv/
+ENV/
+.python311/
+.cache/
+
+# Model weights & third-party clones (downloaded via scripts/download_models.py)
+models/*.pt
+models/*.task
+models/*.onnx
+models/sam-3d-body-dinov3/
+third_party/
+
+# Runtime outputs & user test videos
+outputs/
+samples/*.mp4
+samples/*.mov
+
+# macOS & ExFAT metadata files
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
